@@ -150,6 +150,7 @@ in the Tauri store `settings-store.json`.
 | Every network host is in the README list **and** CSP `connect-src`, behind consent    | `networkAllowlist.test.ts`                  |
 | UI is built from `lib/ui` primitives and tokens; nothing new speaks unasked           | ADR 010; docs/ux.md                         |
 | Every quality or speed claim comes from a committed, re-runnable measurement          | plan.md, testing.md                         |
+| CSS added at runtime goes through `setRuntimeStyles`, never a `<style>` element       | The CSP refuses it in the app, not in tests |
 
 ## State
 
