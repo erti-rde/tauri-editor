@@ -290,7 +290,7 @@ where it will be settled.
 | BibTeX parser and docx are affordable                 | **True**: 109 KB and 102 KB gzip; load lazily                                                              | Bundled with esbuild                                            |
 | tauri-specta works on Tauri 2.11 (M1a-10)             | **True**: all 42 commands generate; runtime dispatch unchanged; typed errors reach the real webview intact | Spike, then a probe in the built app                            |
 | The BibTeX parser preserves titles                    | **False by default**: sentence-cases titles; must be switched off → M1b-9 AC-2                             | Parsed a fixture                                                |
-| Print-to-PDF works on Linux (WebKitGTK)               | Open → M5-4                                                                                                | Needs Linux; by hand                                            |
+| Print-to-PDF works on Linux (WebKitGTK)               | **Replaced**: PDF… prints to a file through WebKitGTK's print operation, never the dialog (M5-4)           | Real-app journey 6 in CI; by hand in the release matrix         |
 | Self-signed macOS builds keep folder access on update | Open → M7a-6, in the beta                                                                                  | Needs two signed releases                                       |
 | Updater avoids SmartScreen on Windows                 | Open → the beta                                                                                            | Needs a Windows install                                         |
 

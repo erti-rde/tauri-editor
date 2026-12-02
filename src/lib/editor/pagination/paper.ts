@@ -21,35 +21,40 @@ export type PaperId = 'letter' | 'a4' | 'legal';
 export interface Paper {
 	id: PaperId;
 	label: string;
-	/** What `@page { size: … }` is given, and what the printer works in. */
-	css: string;
-	/** The same page at 96dpi, which is what on-screen pagination measures. */
+	/** The page at 96dpi, which is what on-screen pagination measures and what's printed. */
 	widthPx: number;
 	heightPx: number;
 }
 
 const inches = (n: number) => Math.round(n * PX_PER_INCH);
-const mm = (n: number) => Math.round(n * PX_PER_MM);
 
 export const PAPERS: readonly Paper[] = [
 	{
 		id: 'letter',
 		label: 'US Letter',
-		css: 'letter',
 		widthPx: inches(8.5),
 		heightPx: inches(11)
 	},
 	{
 		id: 'a4',
 		label: 'A4',
-		css: 'A4',
-		widthPx: mm(210),
-		heightPx: mm(297)
+		/*
+		 * 793.7x1122.5px, and not rounded to the nearest pixel (M5-4).
+		 *
+		 * Every print engine cuts the manuscript into sheets a page box high, so
+		 * a box taller than the sheet spills onto the next one a page at a time.
+		 * WebKit cuts at a whole pixel, and first scales the page to the sheet's
+		 * width: so the height rounds down, to 1122, and the width up, to 794,
+		 * which brings the cut to 1122.9 and the whole pixel it takes to 1122.
+		 * Rounded the other way, page 100's number prints an inch and a half up
+		 * the next sheet.
+		 */
+		widthPx: Math.ceil(210 * PX_PER_MM),
+		heightPx: Math.floor(297 * PX_PER_MM)
 	},
 	{
 		id: 'legal',
 		label: 'US Legal',
-		css: 'legal',
 		widthPx: inches(8.5),
 		heightPx: inches(14)
 	}
@@ -233,6 +238,9 @@ export function toPixelConfig(setup: PageSetup) {
  * because `@page` takes no custom properties: `size: var(--paper)` is not valid
  * CSS, which is why page size could not be a setting before.
  *
+ * The size is the PDF's sheet, in the page box's own pixels rather than by
+ * name, so the sheet is asked for at the size the pages were cut to (M5-4).
+ *
  * The margin depends on who is drawing it, and getting this wrong is the
  * classic doubled-margin bug. When the page is paginated on screen, each page
  * box already carries the margin as real layout, so `@page` must contribute
@@ -242,9 +250,32 @@ export function toPixelConfig(setup: PageSetup) {
  */
 export function toPageRule(setup: PageSetup): string {
 	const paper = paperById(setup.paper);
-	const margin = setup.paginate ? 0 : marginById(setup.margin).inches;
+	const { marginIn } = toPdfPage(setup);
 
-	return `@page { size: ${paper.css}; margin: ${margin}in; }`;
+	return `@page { size: ${paper.widthPx}px ${paper.heightPx}px; margin: ${marginIn}in; }`;
+}
+
+/**
+ * The sheet a PDF export prints on (M5-4), in inches.
+ *
+ * Measured from the page box the editor draws, not from the paper's nominal
+ * size: A4's box is 794x1122px (see PAPERS), within a fifth of a millimetre of
+ * A4, which the platforms snap to A4 itself.
+ *
+ * `toPageRule` asks for the same sheet. The margin is nothing while the page
+ * box draws its own.
+ */
+export function toPdfPage(setup: PageSetup): {
+	widthIn: number;
+	heightIn: number;
+	marginIn: number;
+} {
+	const paper = paperById(setup.paper);
+	return {
+		widthIn: paper.widthPx / PX_PER_INCH,
+		heightIn: paper.heightPx / PX_PER_INCH,
+		marginIn: setup.paginate ? 0 : marginById(setup.margin).inches
+	};
 }
 
 /**

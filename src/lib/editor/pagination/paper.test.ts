@@ -11,6 +11,7 @@ import {
 	normalisePageSetup,
 	paperById,
 	toPageRule,
+	toPdfPage,
 	toPixelConfig
 } from './paper';
 
@@ -34,9 +35,10 @@ describe('a sheet of paper', () => {
 		expect(paperById('letter').heightPx).not.toBe(1060);
 	});
 
-	it('gets A4 right in millimetres', () => {
-		// 210x297mm at 96/25.4 px per mm.
-		expect(paperById('a4')).toMatchObject({ widthPx: 794, heightPx: 1123 });
+	it('gets A4 right in millimetres, rounded so a page never outgrows its sheet', () => {
+		// 210x297mm at 96/25.4 px per mm is 793.7x1122.5: the height down, the
+		// width up, for WebKit, which scales the page to the sheet's width (M5-4).
+		expect(paperById('a4')).toMatchObject({ widthPx: 794, heightPx: 1122 });
 	});
 
 	it('keeps Legal the same width as Letter and only taller', () => {
@@ -57,7 +59,7 @@ describe('the pixel config the screen paginates with', () => {
 
 		expect(config).toMatchObject({
 			pageWidth: 794,
-			pageHeight: 1123,
+			pageHeight: 1122,
 			// 1.5in at 96dpi.
 			marginTop: 144,
 			marginBottom: 144,
@@ -88,14 +90,16 @@ describe('the pixel config the screen paginates with', () => {
 });
 
 describe('the rule the printer is given', () => {
-	it('names the paper the screen is using', () => {
-		expect(toPageRule({ ...DEFAULT_PAGE_SETUP, paper: 'a4' })).toContain('size: A4');
+	it('asks for the page box itself, not the paper by name (M5-4)', () => {
+		expect(toPageRule({ ...DEFAULT_PAGE_SETUP, paper: 'a4' })).toContain('size: 794px 1122px');
 	});
 
 	it.each(PAPERS.map((p) => p.id))('asks for the same sheet as the screen, on %s', (paper) => {
 		const setup = { ...DEFAULT_PAGE_SETUP, paper };
 
-		expect(toPageRule(setup)).toContain(`size: ${paperById(paper).css}`);
+		expect(toPageRule(setup)).toContain(
+			`size: ${paperById(paper).widthPx}px ${paperById(paper).heightPx}px`
+		);
 		expect(toPixelConfig(setup).pageWidth).toBe(paperById(paper).widthPx);
 	});
 
@@ -104,7 +108,7 @@ describe('the rule the printer is given', () => {
 		// real layout, so an @page margin on top of it prints two inches where one
 		// was asked for — and it only shows up in the PDF, never on screen.
 		expect(toPageRule({ ...DEFAULT_PAGE_SETUP, paginate: true, margin: 'normal' })).toBe(
-			'@page { size: letter; margin: 0in; }'
+			'@page { size: 816px 1056px; margin: 0in; }'
 		);
 	});
 
@@ -112,7 +116,7 @@ describe('the rule the printer is given', () => {
 		// Pagination off means one continuous column and no page box, so the
 		// margin has to come from here or the text runs to the paper's edge.
 		expect(toPageRule({ ...DEFAULT_PAGE_SETUP, paginate: false, margin: 'wide' })).toBe(
-			'@page { size: letter; margin: 1.5in; }'
+			'@page { size: 816px 1056px; margin: 1.5in; }'
 		);
 	});
 
@@ -128,6 +132,39 @@ describe('the rule the printer is given', () => {
 		const flowing = { ...DEFAULT_PAGE_SETUP, margin, paginate: false };
 		const flowingMargin = Number(toPageRule(flowing).match(/margin: ([\d.]+)in/)![1]);
 		expect(flowingMargin).toBeCloseTo(inches, 5);
+	});
+});
+
+describe('the sheet a PDF is printed on (M5-4)', () => {
+	it.each(PAPERS.map((p) => p.id))('is the page box the editor draws, on %s', (paper) => {
+		// M5-4 AC-2: the sheet is the box, to the pixel, so nothing drifts from
+		// one page to the next however long the manuscript.
+		const sheet = toPdfPage({ ...DEFAULT_PAGE_SETUP, paper });
+		const box = toPixelConfig({ ...DEFAULT_PAGE_SETUP, paper });
+
+		expect(sheet.widthIn * 96).toBe(box.pageWidth);
+		expect(sheet.heightIn * 96).toBe(box.pageHeight);
+	});
+
+	it('is A4 to within a fifth of a millimetre, and never taller', () => {
+		const sheet = toPdfPage({ ...DEFAULT_PAGE_SETUP, paper: 'a4' });
+
+		expect(Math.abs(sheet.widthIn * 25.4 - 210)).toBeLessThan(0.2);
+		expect(297 - sheet.heightIn * 25.4).toBeGreaterThanOrEqual(0);
+		expect(297 - sheet.heightIn * 25.4).toBeLessThan(0.2);
+	});
+
+	it.each(MARGINS.map((m) => m.id))('puts %s on the page exactly once', (margin) => {
+		const inches = MARGINS.find((m) => m.id === margin)!.inches;
+
+		// Paginated, the page box draws it, so the printer adds none.
+		const paginated = { ...DEFAULT_PAGE_SETUP, margin, paginate: true };
+		expect(toPdfPage(paginated).marginIn + toPixelConfig(paginated).marginLeft / 96).toBeCloseTo(
+			inches,
+			5
+		);
+		// One flowing column has no box, so the printer draws it.
+		expect(toPdfPage({ ...paginated, paginate: false }).marginIn).toBe(inches);
 	});
 });
 

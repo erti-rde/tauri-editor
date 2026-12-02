@@ -33,6 +33,13 @@ describe('the webview capability', () => {
 		expect(pkg).not.toContain('@tauri-apps/plugin-shell');
 	});
 
+	// M5-4: PDF export prints through Rust (src-tauri/src/pdf.rs), so nothing
+	// in the webview needs the print sheet, which on macOS is reached through
+	// this permission.
+	it('does not let the webview open the print sheet', () => {
+		expect(granted).not.toContain('core:webview:allow-print');
+	});
+
 	// M1a-4 AC-1
 	it('grants the fs plugin only the calls the app makes, and no scope of its own', () => {
 		// Scope comes at runtime: the project folder when it opens, and whatever

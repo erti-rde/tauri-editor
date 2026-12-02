@@ -8,6 +8,7 @@ pub mod history;
 pub mod ipc;
 pub mod latex;
 pub mod ml;
+pub mod pdf;
 pub mod scope;
 pub mod zotero;
 
@@ -135,6 +136,7 @@ pub fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
         register_source,
         latex::detect_tex_toolchain,
         latex::compile_latex,
+        pdf::print_to_pdf,
         sources_needing_ingest,
         store_chunks,
         mark_ingest_failed,

@@ -64,6 +64,8 @@ export const commands = {
 	 *  user with "compilation failed" and nowhere to go.
 	 */
 	compileLatex: (directory: string, engine: string) => typedError<CompileResult, AppError>(__TAURI_INVOKE("compile_latex", { directory, engine })),
+	/**  Print the window's page to a PDF, and return the PDF base64-encoded. */
+	printToPdf: (page: PdfPage) => typedError<string, AppError>(__TAURI_INVOKE("print_to_pdf", { page })),
 	sourcesNeedingIngest: () => typedError<string[], AppError>(__TAURI_INVOKE("sources_needing_ingest")),
 	storeChunks: (sha256: string, chunks: NewChunk[]) => typedError<null, AppError>(__TAURI_INVOKE("store_chunks", { sha256, chunks })),
 	markIngestFailed: (sha256: string, error: string) => typedError<null, AppError>(__TAURI_INVOKE("mark_ingest_failed", { sha256, error })),
@@ -672,6 +674,20 @@ export type PassageKind =
 "note" | 
 /**  A paragraph of another manuscript in the project. */
 "document";
+
+/**
+ *  The sheet to print on, in inches, which is what every platform's print
+ *  settings take or convert from without rounding.
+ */
+export type PdfPage = {
+	widthIn: number | null,
+	heightIn: number | null,
+	/**
+	 *  The printer's margin on every side: zero while the editor's page box
+	 *  draws the margin itself, which is the doubled-margin bug otherwise.
+	 */
+	marginIn: number | null,
+};
 
 /**  What a restore left behind, for the toast that says so. */
 export type Restored = {

@@ -167,7 +167,8 @@ The toolbar's PDF and `.tex` buttons become one **Export ▾** button:
 - **Check attribution first…** (at the top, with a small dot if the document changed since the
   last check)
 - ——
-- **PDF…** (print dialog, or direct save where print falls short, M5)
+- **PDF…** (saved straight to a file on the page setup's paper, never through the print sheet,
+  which picks its own; M5-4)
 - **Word document (.docx)…**
 - **LaTeX bundle…** (compiles if TeX is installed, as today)
 

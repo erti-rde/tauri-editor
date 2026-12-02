@@ -63,6 +63,9 @@ checklist.
    `securitypolicyviolation`, and a `fetch` to a host outside the list raises one. The event fires
    whether or not the network answers, so no proxy or live service is needed. This is the
    regression test for PR #109, observed where the bug lived.
+6. PDF export in WebKitGTK (M5-4): a six-page manuscript prints to a PDF with a Letter sheet
+   for every page the editor draws, each page number at the foot of its own sheet, and none of
+   the app around it (`specs/pdf.e2e.mjs`).
 
 ## Per milestone
 
@@ -172,7 +175,7 @@ Run by a person on the draft release, one column per build, every cell ticked be
 | Import a Zotero `.bib`                                                |             |             |            |              |                   |
 | Writing companion shows related notes; typing stays smooth            |             |             |            |              |                   |
 | Attribution check on the planted document                             |             |             |            |              |                   |
-| Export PDF (print), LaTeX, DOCX; the DOCX opens in Word/LibreOffice   |             |             |            |              |                   |
+| Export PDF, LaTeX, DOCX; the DOCX opens in Word/LibreOffice (M5-4)    |             |             |            |              |                   |
 | Restore a snapshot; library backup exists                             |             |             |            |              |                   |
 | Update from the previous release through the updater                  |             |             |            |              |                   |
 | Spellcheck: a misspelling is marked; a suggestion replaces it (M5-3)  |             |             |            |              |                   |
