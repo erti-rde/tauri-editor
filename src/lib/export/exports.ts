@@ -8,7 +8,7 @@ import { get } from 'svelte/store';
 import { parseCitationIds } from '$lib/citations/document';
 import { citationSites } from '$lib/editor/extensions/citation/Citation';
 import { pageSetupStore } from '$lib/editor/pagination/pageSetupStore';
-import { toDocxPageSetup, toLatexPageSetup } from '$lib/editor/pagination/paper';
+import { toDocxPageSetup, toLatexPageSetup, toPdfPage } from '$lib/editor/pagination/paper';
 import { call, commands } from '$lib/ipc';
 import { log } from '$lib/log';
 import { citationStore } from '$lib/stores/citationStore';
@@ -53,21 +53,53 @@ export function createExports(context: ExportContext): Exports {
 	 * Everything an export reads is current: the citations and works cited
 	 * rendered from the document as it now is, then the file saved. In that
 	 * order, because rendering them is an edit that schedules its own save.
+	 *
+	 * Then the pages. The paginator counts them on each transaction from the
+	 * page as it was drawn before it, so after the last edit the count, and
+	 * every "of N", can be one behind. A transaction that changes nothing
+	 * brings it up to date (M5-4).
 	 */
 	async function settle() {
-		context.editor().commands.updateAllCitation();
+		const editor = context.editor();
+		editor.commands.updateAllCitation();
 		await context.flush();
+		editor.view.dispatch(editor.state.tr);
 	}
 
 	return {
 		/**
-		 * Through the webview's print, whose sheet is where "Save as PDF" lives:
-		 * what's on screen is what comes out. The sheet doesn't say where it saved,
-		 * so there's no folder to show (M5-4 decides where a direct save is needed).
+		 * Asks where, then prints the document to that file (M5-4): what's on
+		 * screen is what comes out, page for page.
+		 *
+		 * Printed by the platform straight to a file rather than through the print
+		 * sheet, which picks the paper itself and never says where it saved;
+		 * src-tauri/src/pdf.rs says why on each platform. The bytes come back and
+		 * are written here, so Rust is never handed a path to write to.
 		 */
 		async pdf() {
+			const title = context.title();
+			if (title === null) return;
 			await settle();
-			window.print();
+
+			const path = await save({
+				title: 'Export as a PDF',
+				defaultPath: await join(context.directory(), `${title}.pdf`),
+				filters: [{ name: 'PDF', extensions: ['pdf'] }]
+			});
+			if (!path) return;
+
+			try {
+				const pdf = await call(commands.printToPdf(toPdfPage(get(pageSetupStore))));
+				await writeFile(path, bytesOf(pdf));
+				toast({
+					kind: 'success',
+					title: `Exported ${fileNameOf(path)}`,
+					action: showInFolder(path)
+				});
+			} catch (error) {
+				log.error('PDF export failed', error);
+				errorToast('Couldn’t export the PDF', messageOf(error));
+			}
 		},
 
 		/** Asks where, then writes the same document as a .docx (M5-5). */
@@ -207,6 +239,11 @@ export function createExports(context: ExportContext): Exports {
 
 function fileNameOf(path: string): string {
 	return path.split(/[\\/]/).pop() ?? path;
+}
+
+/** The bytes of a base64 string, which is how a file crosses IPC. */
+function bytesOf(base64: string): Uint8Array {
+	return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
 }
 
 /**

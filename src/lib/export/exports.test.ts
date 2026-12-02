@@ -11,7 +11,8 @@ const tauri = vi.hoisted(() => ({
 	compile: vi.fn(),
 	toast: vi.fn(),
 	errorToast: vi.fn(),
-	toDocx: vi.fn()
+	toDocx: vi.fn(),
+	printToPdf: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/path', () => ({ join: async (...parts: string[]) => parts.join('/') }));
@@ -23,7 +24,11 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: tauri.reveal }));
 vi.mock('$lib/ipc', () => ({
-	commands: { detectTexToolchain: tauri.detect, compileLatex: tauri.compile },
+	commands: {
+		detectTexToolchain: tauri.detect,
+		compileLatex: tauri.compile,
+		printToPdf: tauri.printToPdf
+	},
 	call: (pending: unknown) => pending
 }));
 vi.mock('$lib/ui/Toast.svelte', () => ({ toast: tauri.toast, errorToast: tauri.errorToast }));
@@ -40,9 +45,12 @@ import { createExports } from './exports';
 
 function exportsFor(doc: JSONContent, title: string | null = 'Chapter 2') {
 	const updateAllCitation = vi.fn();
+	const dispatch = vi.fn();
+	const tr = { steps: [] };
 	const editor = {
 		getJSON: () => doc,
-		state: { doc: { descendants: () => {} } },
+		state: { doc: { descendants: () => {} }, tr },
+		view: { dispatch },
 		commands: { updateAllCitation }
 	} as unknown as Editor;
 	const flush = vi.fn(async () => true);
@@ -52,7 +60,7 @@ function exportsFor(doc: JSONContent, title: string | null = 'Chapter 2') {
 		title: () => title,
 		directory: () => '/projects/thesis'
 	});
-	return { exports, flush, updateAllCitation };
+	return { exports, flush, updateAllCitation, dispatch, tr };
 }
 
 const doc: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] };
@@ -221,16 +229,122 @@ describe('M5-6 LaTeX bundle…', () => {
 	});
 });
 
-describe('PDF…', () => {
+describe('M5-4 PDF…', () => {
+	// "%PDF-1.7", as Rust sends a file across IPC.
+	const PDF = btoa('%PDF-1.7');
+	const PDF_BYTES = new Uint8Array([...'%PDF-1.7'].map((c) => c.charCodeAt(0)));
+
+	beforeEach(() => {
+		tauri.printToPdf.mockResolvedValue(PDF);
+		// An earlier test fills the disk.
+		tauri.writeFile.mockResolvedValue(undefined);
+	});
+
+	it('asks where to save, beside the project, as a PDF', async () => {
+		const { exports } = exportsFor(doc);
+		tauri.save.mockResolvedValue('/Users/ana/Desktop/Chapter 2.pdf');
+
+		await exports.pdf();
+
+		expect(tauri.save).toHaveBeenCalledWith(
+			expect.objectContaining({
+				defaultPath: '/projects/thesis/Chapter 2.pdf',
+				filters: [{ name: 'PDF', extensions: ['pdf'] }]
+			})
+		);
+		expect(tauri.writeFile).toHaveBeenCalledWith('/Users/ana/Desktop/Chapter 2.pdf', PDF_BYTES);
+	});
+
 	it('prints the document as saved, its citations current', async () => {
 		const { exports, flush, updateAllCitation } = exportsFor(doc);
-		const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+		tauri.save.mockResolvedValue('/out/Chapter 2.pdf');
 
 		await exports.pdf();
 
 		expect(updateAllCitation.mock.invocationCallOrder[0]).toBeLessThan(
 			flush.mock.invocationCallOrder[0]
 		);
-		expect(print).toHaveBeenCalled();
+		expect(flush.mock.invocationCallOrder[0]).toBeLessThan(
+			tauri.printToPdf.mock.invocationCallOrder[0]
+		);
+	});
+
+	it('counts the pages again before printing, so every “of N” is current', async () => {
+		const { exports, flush, dispatch, tr } = exportsFor(doc);
+		tauri.save.mockResolvedValue('/out/Chapter 2.pdf');
+
+		await exports.pdf();
+
+		// A transaction that changes nothing, after the save and before the print.
+		expect(dispatch).toHaveBeenCalledWith(tr);
+		expect(flush.mock.invocationCallOrder[0]).toBeLessThan(dispatch.mock.invocationCallOrder[0]);
+		expect(dispatch.mock.invocationCallOrder[0]).toBeLessThan(
+			tauri.printToPdf.mock.invocationCallOrder[0]
+		);
+	});
+
+	it('M5-4 AC-2: prints on the page box the editor draws, not the printer’s paper', async () => {
+		const { exports } = exportsFor(doc);
+		tauri.save.mockResolvedValue('/out/Chapter 2.pdf');
+
+		await exports.pdf();
+
+		// The default setup: Letter, paginated, so the box carries the margin.
+		expect(tauri.printToPdf).toHaveBeenCalledWith({ widthIn: 8.5, heightIn: 11, marginIn: 0 });
+	});
+
+	it('never uses the print sheet', async () => {
+		const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+		const { exports } = exportsFor(doc);
+		tauri.save.mockResolvedValue('/out/Chapter 2.pdf');
+
+		await exports.pdf();
+
+		expect(print).not.toHaveBeenCalled();
+		print.mockRestore();
+	});
+
+	it('UX-8: ends with a toast that shows the file in its folder', async () => {
+		const { exports } = exportsFor(doc);
+		tauri.save.mockResolvedValue('/out/Chapter 2.pdf');
+
+		await exports.pdf();
+
+		expect(lastToast()).toMatchObject({ kind: 'success', title: 'Exported Chapter 2.pdf' });
+		lastToast().action.run();
+		expect(tauri.reveal).toHaveBeenCalledWith('/out/Chapter 2.pdf');
+	});
+
+	it('does nothing when the dialog is cancelled', async () => {
+		const { exports } = exportsFor(doc);
+		tauri.save.mockResolvedValue(null);
+
+		await exports.pdf();
+
+		expect(tauri.printToPdf).not.toHaveBeenCalled();
+		expect(tauri.writeFile).not.toHaveBeenCalled();
+		expect(tauri.toast).not.toHaveBeenCalled();
+	});
+
+	it('does nothing with no document open', async () => {
+		const { exports } = exportsFor(doc, null);
+
+		await exports.pdf();
+
+		expect(tauri.save).not.toHaveBeenCalled();
+	});
+
+	it('says so when the platform can’t print it, and writes nothing', async () => {
+		const { exports } = exportsFor(doc);
+		tauri.save.mockResolvedValue('/out/Chapter 2.pdf');
+		tauri.printToPdf.mockRejectedValue(new Error('The PDF couldn’t be written: Printer not found'));
+
+		await exports.pdf();
+
+		expect(tauri.writeFile).not.toHaveBeenCalled();
+		expect(tauri.errorToast).toHaveBeenCalledWith(
+			'Couldn’t export the PDF',
+			'The PDF couldn’t be written: Printer not found'
+		);
 	});
 });

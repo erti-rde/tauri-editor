@@ -181,9 +181,9 @@ Each item links to its spec: acceptance criteria, dependencies, and the evidence
 - [x] **M1b-6** Add from a DOI; ISBN deferred (#228)
 - [x] **M1b-7** Attach a PDF to a source (UX-3 File tab) (#226)
 - [x] **M1b-8** Notes on a source (ADR-4, UX-3)
-- [ ] **M1b-9** Import a bibliography, with preview (ADR-9, UX-6)
+- [x] **M1b-9** Import a bibliography, with preview (ADR-9, UX-6) (#232, #233, #234)
 - [x] **M1b-10** Shape guards and size limits (SEC-3, SEC-4) (#205)
-- [ ] **M1b-11** Start a project from Zotero (ADR-12, UX-13)
+- [x] **M1b-11** Start a project from Zotero (ADR-12, UX-13) (#262)
 
 ### M1c — Design system _(M, before any new UI)_ · [spec](docs/specs/M1c.md)
 
@@ -228,8 +228,8 @@ Each item links to its spec: acceptance criteria, dependencies, and the evidence
 - [x] **M5-2** Find & replace (UX-11) (#247)
 - [ ] **M5-3** Spellcheck, per platform
 - [ ] **M5-4** PDF export, per platform
-- [ ] **M5-5** DOCX export (ADR-9)
-- [ ] **M5-6** Export menu (UX-8)
+- [x] **M5-5** DOCX export (ADR-9) (#250)
+- [x] **M5-6** Export menu (UX-8) (#250)
 - [x] **M5-7** Document menu: rename, duplicate, history, delete (#23) (#251)
 - [ ] **M5-8** Font family and size in the toolbar (#103)
 - [x] **M5-9** Draggable split divider (#100) (#253)
@@ -290,7 +290,7 @@ where it will be settled.
 | BibTeX parser and docx are affordable                 | **True**: 109 KB and 102 KB gzip; load lazily                                                              | Bundled with esbuild                                            |
 | tauri-specta works on Tauri 2.11 (M1a-10)             | **True**: all 42 commands generate; runtime dispatch unchanged; typed errors reach the real webview intact | Spike, then a probe in the built app                            |
 | The BibTeX parser preserves titles                    | **False by default**: sentence-cases titles; must be switched off → M1b-9 AC-2                             | Parsed a fixture                                                |
-| Print-to-PDF works on Linux (WebKitGTK)               | Open → M5-4                                                                                                | Needs Linux; by hand                                            |
+| Print-to-PDF works on Linux (WebKitGTK)               | **Replaced**: PDF… prints to a file through WebKitGTK's print operation, never the dialog (M5-4)           | Real-app journey 6 in CI; by hand in the release matrix         |
 | Self-signed macOS builds keep folder access on update | Open → M7a-6, in the beta                                                                                  | Needs two signed releases                                       |
 | Updater avoids SmartScreen on Windows                 | Open → the beta                                                                                            | Needs a Windows install                                         |
 

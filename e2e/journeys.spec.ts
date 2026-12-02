@@ -8,6 +8,7 @@ import {
 	replaceWord,
 	test
 } from './harness';
+import type { Page } from '@playwright/test';
 
 test('a first launch asks before anything is looked up online', async ({ page }) => {
 	await launch(page, '?consent=unasked');
@@ -1306,6 +1307,173 @@ test('the Export menu writes a Word document where asked, and shows it in its fo
 	expect(fake.opened).toContain(path);
 	// A .docx is a zip: "PK".
 	expect(fake.zip).toEqual([0x50, 0x4b]);
+});
+
+test('the Export menu writes a PDF where asked, on the page the editor draws', async ({ page }) => {
+	await launch(page);
+	await openProject(page);
+	await openManuscript(page);
+	const path = '/fake/home/Documents/Thesis/Chapter 1.pdf';
+	await page.evaluate((answer) => window.__ERTI_FAKE__!.dialogAnswers.push(answer), path);
+	// The print sheet is never opened: it picks its own paper (M5-4 AC-2).
+	await page.evaluate(() => {
+		window.print = () => {
+			throw new Error('the print sheet was opened');
+		};
+	});
+
+	await page.getByRole('button', { name: 'Export' }).click();
+	await page.getByRole('menuitem', { name: 'PDF…' }).click();
+
+	// UX-8: said, and one click from the file.
+	const toast = page
+		.locator('[data-toasts]')
+		.getByRole('status')
+		.filter({ hasText: 'Exported Chapter 1.pdf' });
+	await expect(toast).toBeVisible();
+	await toast.getByRole('button', { name: 'Show in folder' }).click();
+	const fake = await page.evaluate((written) => {
+		const backend = window.__ERTI_FAKE__!;
+		const bytes = backend.files.get(written);
+		return {
+			opened: backend.opened,
+			text: bytes instanceof Uint8Array ? new TextDecoder().decode(bytes) : null
+		};
+	}, path);
+	expect(fake.opened).toContain(path);
+	// M5-4 AC-2: the default setup's sheet, Letter, with the margin left to
+	// the page box.
+	expect(fake.text).toMatch(/^%PDF-1\.7\n% sheet 8\.5x11in, margin 0in\n/);
+});
+
+/** Twenty-odd pages: long enough that a fraction of a pixel a page would show. */
+async function fillManuscript(page: Page) {
+	await page.locator('.ProseMirror').evaluate((element) => {
+		const sentence =
+			'The rate of retreat depends on sediment supply as much as on storm frequency. ';
+		const content: unknown[] = [];
+		for (let section = 1; section <= 24; section++) {
+			content.push({
+				type: 'heading',
+				attrs: { level: 2 },
+				content: [{ type: 'text', text: `Section ${section}` }]
+			});
+			for (let paragraph = 0; paragraph < 5; paragraph++) {
+				content.push({
+					type: 'paragraph',
+					content: [{ type: 'text', text: sentence.repeat(5) }]
+				});
+			}
+		}
+		// TipTap keeps the editor on its element.
+		const { editor } = element as unknown as {
+			editor: { commands: { setContent: (doc: unknown) => void } };
+		};
+		editor.commands.setContent({ type: 'doc', content });
+	});
+	await expect
+		.poll(() => page.locator('.rm-page-break .rm-page-footer').count())
+		.toBeGreaterThan(15);
+}
+
+/**
+ * The manuscript through Chromium's print engine, which is WebView2's on
+ * Windows, after the recount the export makes (`settle` in exports.ts): each
+ * sheet's size, and each page number with its height on the sheet.
+ */
+async function printed(page: Page) {
+	await page.locator('.ProseMirror').evaluate((element) => {
+		const { editor } = element as unknown as {
+			editor: { view: { dispatch: (tr: unknown) => void }; state: { tr: unknown } };
+		};
+		editor.view.dispatch(editor.state.tr);
+	});
+	const onScreen = await page.locator('.rm-page-break .rm-page-footer').count();
+	await page.emulateMedia({ media: 'print' });
+	// On the page box's own sheet, as src-tauri/src/pdf.rs asks WebView2 for it.
+	const sheet = await page.locator('.ProseMirror').evaluate((element) => {
+		const style = getComputedStyle(element);
+		return {
+			width: style.getPropertyValue('--rm-page-width'),
+			height: style.getPropertyValue('--rm-page-height')
+		};
+	});
+	const bytes = await page.pdf(sheet);
+	await page.emulateMedia({ media: 'screen' });
+
+	const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+	const pdf = await getDocument({ data: new Uint8Array(bytes), isEvalSupported: false }).promise;
+	const sheets = [];
+	for (let n = 1; n <= pdf.numPages; n++) {
+		const sheet = await pdf.getPage(n);
+		const { width, height } = sheet.getViewport({ scale: 1 });
+		const { items } = await sheet.getTextContent();
+		const lines = (items as { str: string; transform: number[] }[]).filter((i) => i.str.trim());
+		const number = lines.find((line) => /^Page \d+ of \d+$/.test(line.str.trim()));
+		sheets.push({
+			width: Math.round(width),
+			height: Math.round(height),
+			number: number?.str.trim(),
+			// PDF's origin is the foot of the sheet.
+			numberAt: number?.transform[5],
+			text: lines.map((line) => line.str).join(' '),
+			// The text's left edge and its first baseline.
+			left: Math.min(...lines.map((line) => line.transform[4])),
+			top: Math.max(...lines.map((line) => line.transform[5]))
+		});
+	}
+	return { onScreen, sheets };
+}
+
+test('a PDF has a sheet for every page, each number at the foot of its own', async ({ page }) => {
+	await launch(page);
+	await openProject(page);
+	await openManuscript(page);
+	await fillManuscript(page);
+
+	// M5-4 AC-1, through a real print engine: pages, running heads, and none of
+	// the app. On Letter, then on A4, whose page box is a fraction off A4
+	// (paper.ts says why) and whose sheet Chromium snaps to whole device dots.
+	for (const [paper, size] of [
+		['US Letter', [612, 792]],
+		['A4', [596, 842]]
+	] as const) {
+		if (paper === 'A4') {
+			await page.getByRole('button', { name: 'Settings' }).click();
+			await page.getByRole('tab', { name: 'Page setup' }).click();
+			await page.getByRole('radio', { name: /^A4/ }).click();
+		}
+		const { onScreen, sheets } = await printed(page);
+
+		expect(sheets.length, paper).toBe(onScreen);
+		// In the foot of the sheet, below the text, wherever the footer's
+		// padding puts it exactly.
+		const foot = sheets[0].numberAt!;
+		expect(foot, paper).toBeLessThan(108);
+		sheets.forEach((sheet, index) => {
+			expect([sheet.width, sheet.height], paper).toEqual(size);
+			expect(sheet.number, `${paper}, sheet ${index + 1}`).toBe(`Page ${index + 1} of ${onScreen}`);
+			// Where the first one is, to the point: nothing creeps.
+			expect(sheet.numberAt!, `${paper}, sheet ${index + 1}`).toBeCloseTo(foot, 0);
+		});
+		expect(sheets[0].text).toContain('Section 1');
+		for (const chrome of ['Chapter 1.erti.json', 'Export', 'Sources']) {
+			expect(sheets.map((sheet) => sheet.text).join(' ')).not.toContain(chrome);
+		}
+	}
+
+	// Pages off while writing: the PDF is still on sheets, each with the
+	// margin once, from the sheet (Normal, an inch, 72pt).
+	await page.getByRole('switch', { name: 'Show page breaks while writing' }).click();
+	const { sheets } = await printed(page);
+	expect(sheets.length).toBeGreaterThan(1);
+	for (const [index, sheet] of sheets.entries()) {
+		expect(sheet.left, `sheet ${index + 1}`).toBeCloseTo(72, 0);
+		// A line's baseline sits below its top: by most of 12pt, or of a
+		// heading's larger type where a sheet opens with one.
+		expect(sheet.height - sheet.top, `sheet ${index + 1}`).toBeGreaterThan(72);
+		expect(sheet.height - sheet.top, `sheet ${index + 1}`).toBeLessThan(72 + 24);
+	}
 });
 
 test('Check attribution first, from the Export menu, runs the check in its panel', async ({

@@ -589,6 +589,28 @@ export function fakeCommands(
 			log: 'The browser harness has no TeX installation.'
 		}),
 
+		/**
+		 * A PDF that's only a header and the sheet it was asked for, so a journey
+		 * can check what reached the printer. Refuses what `PdfPage::check` does.
+		 */
+		printToPdf(page) {
+			const { widthIn, heightIn, marginIn } = page;
+			const within = (n: number | null, low: number, high: number): n is number =>
+				typeof n === 'number' && Number.isFinite(n) && n >= low && n <= high;
+			if (
+				!within(widthIn, 1, 20) ||
+				!within(heightIn, 1, 20) ||
+				!within(marginIn, 0, 3) ||
+				2 * marginIn >= Math.min(widthIn, heightIn)
+			) {
+				throw appError(
+					'InvalidInput',
+					'That page size can’t be printed. Choose a paper in Page setup and try again.'
+				);
+			}
+			return btoa(`%PDF-1.7\n% sheet ${widthIn}x${heightIn}in, margin ${marginIn}in\n%%EOF\n`);
+		},
+
 		sourcesNeedingIngest() {
 			root();
 			return [...state.project]
