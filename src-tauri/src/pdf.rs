@@ -18,9 +18,9 @@
 //! save dialog said, through the same fs scope as the Word export. So this
 //! command can't be used to write anywhere at all (SEC-1).
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use serde::Deserialize;
@@ -69,8 +69,8 @@ type Done = Result<(), String>;
 /// operation that never reports back doesn't leave the export hanging.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
-/// One export at a time: the file in the cache folder is shared, and two
-/// print operations on one webview would interleave.
+/// One export at a time in this process: two print operations on one webview
+/// would interleave, and WebView2 refuses a second while one is pending.
 static PRINTING: AtomicBool = AtomicBool::new(false);
 
 struct Printing;
@@ -98,45 +98,90 @@ impl Drop for Printing {
 #[specta::specta]
 pub async fn print_to_pdf(webview: Webview, page: PdfPage) -> Result<String, AppError> {
     page.check()?;
-    let _printing = Printing::start()?;
+    let printing = Printing::start()?;
 
-    let dir = webview
+    let cache = webview
         .app_handle()
         .path()
         .app_cache_dir()
         .map_err(AppError::internal)?;
+    let dir = export_dir(&cache);
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| AppError::from_io(&e, &dir))?;
     let file = dir.join("export.pdf");
-    // A file left by an export that was cut short mustn't pass for this one.
-    let _ = tokio::fs::remove_file(&file).await;
 
     let (done, finished) = oneshot::channel::<Done>();
     let target = file.clone();
-    webview
-        .with_webview(move |platform| platform::print(platform, target, page, done))
-        .map_err(AppError::internal)?;
+    if let Err(error) =
+        webview.with_webview(move |platform| platform::print(platform, target, page, done))
+    {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        return Err(AppError::internal(error));
+    }
 
-    let outcome = match tokio::time::timeout(TIMEOUT, finished).await {
-        Err(_) => Err(AppError::new(
-            ErrorKind::Internal,
-            "The PDF wasn\u{2019}t finished after three minutes, so Erti stopped waiting.",
-        )),
-        Ok(Err(_)) => Err(AppError::internal(
-            "the print operation ended without reporting",
-        )),
-        Ok(Ok(Err(said))) => Err(AppError::new(
-            ErrorKind::Internal,
-            format!("The PDF couldn\u{2019}t be written: {said}"),
-        )),
-        Ok(Ok(Ok(()))) => read(&file).await,
-    };
-    let _ = tokio::fs::remove_file(&file).await;
-    outcome
+    collect(finished, file, dir, printing, TIMEOUT).await
 }
 
-async fn read(file: &PathBuf) -> Result<String, AppError> {
+/// A folder of this export's own, so nothing another export writes, in this
+/// window or another Erti's, or late after giving up, can pass for its PDF.
+fn export_dir(cache: &Path) -> PathBuf {
+    static EXPORTS: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    cache.join("pdf-export").join(format!(
+        "{}-{}-{nanos}",
+        std::process::id(),
+        EXPORTS.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// Wait up to `patience` for the platform, and read what it wrote.
+///
+/// The platform's print operation can't be called off once it has started, so
+/// it's waited for by a task of its own, which holds the one-at-a-time guard
+/// and the export's folder until the platform says it has finished. Giving up
+/// stops only the caller waiting: another export can't start on the webview
+/// while this one is still printing, and the folder is removed once nothing
+/// will write to it.
+async fn collect(
+    finished: oneshot::Receiver<Done>,
+    file: PathBuf,
+    dir: PathBuf,
+    printing: Printing,
+    patience: Duration,
+) -> Result<String, AppError> {
+    let (answer, answered) = oneshot::channel();
+    tauri::async_runtime::spawn(async move {
+        let outcome = match finished.await {
+            Err(_) => Err(AppError::internal(
+                "the print operation ended without reporting",
+            )),
+            Ok(Err(said)) => Err(AppError::new(
+                ErrorKind::Internal,
+                format!("The PDF couldn\u{2019}t be written: {said}"),
+            )),
+            Ok(Ok(())) => read(&file).await,
+        };
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        drop(printing);
+        // Nobody to tell if the caller has stopped waiting.
+        let _ = answer.send(outcome);
+    });
+
+    match tokio::time::timeout(patience, answered).await {
+        Err(_) => Err(AppError::new(
+            ErrorKind::Internal,
+            "The PDF wasn\u{2019}t finished after three minutes, so Erti stopped waiting. \
+             Another can\u{2019}t start until this one ends.",
+        )),
+        Ok(Err(_)) => Err(AppError::internal("the PDF export stopped unexpectedly")),
+        Ok(Ok(outcome)) => outcome,
+    }
+}
+
+async fn read(file: &Path) -> Result<String, AppError> {
     let bytes = tokio::fs::read(file)
         .await
         .map_err(|e| AppError::from_io(&e, file))?;
@@ -461,7 +506,7 @@ mod tests {
     fn takes_every_paper_erti_offers() {
         // Letter, A4 and Legal as the editor draws them (96 px to the inch),
         // with and without a printer margin.
-        for (w, h) in [(8.5, 11.0), (794.0 / 96.0, 1123.0 / 96.0), (8.5, 14.0)] {
+        for (w, h) in [(8.5, 11.0), (794.0 / 96.0, 1122.0 / 96.0), (8.5, 14.0)] {
             for margin in [0.0, 0.5, 1.0, 1.5] {
                 assert_eq!(page(w, h, margin).check(), Ok(()), "{w} × {h}, {margin}");
             }
@@ -485,8 +530,12 @@ mod tests {
         }
     }
 
+    /// The guard is one per process, so the tests that take it take turns.
+    static GUARD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
     fn one_export_at_a_time() {
+        let _turn = GUARD.blocking_lock();
         let first = Printing::start().expect("the first starts");
         assert_eq!(
             Printing::start().err().map(|e| e.kind),
@@ -494,5 +543,92 @@ mod tests {
         );
         drop(first);
         assert!(Printing::start().is_ok(), "free again once the first ends");
+    }
+
+    #[test]
+    fn each_export_has_its_own_folder() {
+        let cache = Path::new("/cache");
+        let (first, second) = (export_dir(cache), export_dir(cache));
+        assert_ne!(first, second);
+        assert!(first.starts_with("/cache/pdf-export"));
+    }
+
+    /// A folder to export into, as `print_to_pdf` makes one.
+    fn folder() -> (PathBuf, PathBuf) {
+        let dir = export_dir(&std::env::temp_dir().join("erti-pdf-tests"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("export.pdf");
+        (file, dir)
+    }
+
+    /// Until `done`, polled: the task that finishes an export runs on its own.
+    async fn eventually(done: impl Fn() -> bool) -> bool {
+        for _ in 0..200 {
+            if done() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn returns_what_the_platform_wrote_and_tidies_up() {
+        let _turn = GUARD.lock().await;
+        let (file, dir) = folder();
+        let (done, finished) = oneshot::channel();
+        std::fs::write(&file, b"%PDF-1.7 the manuscript").unwrap();
+        done.send(Ok(())).unwrap();
+
+        let pdf = collect(
+            finished,
+            file,
+            dir.clone(),
+            Printing::start().unwrap(),
+            TIMEOUT,
+        )
+        .await
+        .expect("the PDF comes back");
+
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(pdf)
+                .unwrap(),
+            b"%PDF-1.7 the manuscript"
+        );
+        assert!(eventually(|| !dir.exists()).await, "its folder is removed");
+        assert!(eventually(|| Printing::start().is_ok()).await);
+    }
+
+    #[tokio::test]
+    async fn giving_up_leaves_the_export_running_until_the_platform_finishes() {
+        let _turn = GUARD.lock().await;
+        let (file, dir) = folder();
+        let (done, finished) = oneshot::channel();
+
+        let gave_up = collect(
+            finished,
+            file.clone(),
+            dir.clone(),
+            Printing::start().unwrap(),
+            Duration::from_millis(20),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(gave_up.kind, ErrorKind::Internal);
+
+        // Still printing: no second export on the webview, and the folder it
+        // writes to is still there.
+        assert_eq!(
+            Printing::start().err().map(|e| e.kind),
+            Some(ErrorKind::Conflict)
+        );
+        assert!(dir.exists());
+
+        // The platform finishes late; then, and only then, it's all let go.
+        std::fs::write(&file, b"%PDF-1.7 late").unwrap();
+        done.send(Ok(())).unwrap();
+        assert!(eventually(|| !dir.exists()).await, "its folder is removed");
+        assert!(eventually(|| Printing::start().is_ok()).await);
     }
 }
