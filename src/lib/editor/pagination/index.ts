@@ -3,6 +3,7 @@ import { PaginationPlus } from 'tiptap-pagination-plus';
 
 import { DEFAULT_PAGE_SETUP, toPixelConfig, type PageSetup } from './paper';
 import { substituteTotal } from './pageCount';
+import { adoptWrittenStyles } from './runtimeStyles';
 
 /**
  * Pages, from `tiptap-pagination-plus` (MIT).
@@ -67,6 +68,16 @@ export function pagination(setup: PageSetup = DEFAULT_PAGE_SETUP) {
 		 */
 		addStorage() {
 			return { ...this.parent?.(), ...this.options };
+		},
+
+		/**
+		 * Apply the paginator's own stylesheet, which it writes as a `<style>`
+		 * element the CSP refuses: without it the running heads have no
+		 * spacing and no page number, on screen and in every PDF (M5-4).
+		 */
+		onCreate(event) {
+			this.parent?.(event);
+			adoptWrittenStyles('rm-pagination', 'style[data-rm-pagination-style]');
 		}
 	}).configure({
 		...toPixelConfig(setup),

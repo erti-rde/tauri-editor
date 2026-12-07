@@ -487,6 +487,19 @@ body {
  * until it is in a PDF on an editor's desk.
  */
 /*
+ * A running head is a whole number of pixels tall, on screen and in print.
+ *
+ * The paginator measures it with `clientHeight`, which rounds: a 16px page
+ * number on an 18.4px line was counted as 18, so every page was 0.4px longer
+ * than the paginator laid it out, and by page 100 the number sat 40px from
+ * the foot of its sheet (M5-4). Rounding the line here makes the measure exact.
+ */
+.rm-page-header-content,
+.rm-page-footer-content {
+	line-height: round(1.15em, 1px);
+}
+
+/*
  * `@page` is not here. It is written at runtime by the page-setup store, into a
  * <style> element, because the rule takes no custom properties — `size:
  * var(--paper)` is not valid CSS, which is why paper size could not be a
@@ -577,6 +590,51 @@ body {
 	}
 
 	/*
+	 * Block-level, where the library makes them `inline-flex`. An inline box
+	 * sits on a line, and the line keeps room below its baseline for
+	 * descenders: four pixels or so under every header and footer, which on
+	 * screen nobody sees and in print adds up. Each page came out 1060px long
+	 * against a 1056px Letter sheet, so page 100's number would print four
+	 * inches from where it belongs (M5-4).
+	 */
+	.rm-with-pagination .rm-page-header,
+	.rm-with-pagination .rm-page-footer {
+		/* Important: the library's own sheet is added later, at runtime. */
+		display: flex !important;
+	}
+
+	/* Except the header after the last page, which heads nothing; the library
+	   hides it, and the rule above would bring it back as a blank sheet. */
+	.rm-with-pagination .rm-page-break:last-child .rm-page-header {
+		display: none !important;
+	}
+
+	/* The paginator holds the editor open to the last page's foot, plus 2px.
+	   The last footer ends the manuscript in print; anything below it is a
+	   blank sheet. */
+	.rm-with-pagination {
+		min-height: 0 !important;
+	}
+
+	/* The editor, not the manuscript: its frame, which the paginator draws
+	   round the text and which ends under the last line, the focus ring, and
+	   the caret. The frame is made clear rather than taken away, so every line
+	   wraps where it did on screen (M5-4). */
+	.ProseMirror.manuscript {
+		border-color: transparent !important;
+		outline: none !important;
+		caret-color: transparent;
+	}
+
+	/* Pages off: the sheet's `@page` margin is the margin (paper.ts,
+	   toPageRule), on every sheet rather than once round one long column, so
+	   the column's own goes, and it takes the sheet's width (M5-4). */
+	.ProseMirror.manuscript[rm-pagination-disabled] {
+		padding: 0 !important;
+		width: auto !important;
+	}
+
+	/*
 	 * Zoom is how large the page is drawn, not how large it is. Someone reading
 	 * at 66% to check their figure placement must not then export a manuscript
 	 * at two-thirds size — which is exactly what would happen, silently, and
@@ -609,6 +667,32 @@ body {
 	.manuscript table {
 		break-inside: avoid;
 		max-width: 100%;
+	}
+
+	/*
+	 * Except on pages. The paginator has already put every line on its page,
+	 * flowing the text around each page's foot and head, and a sheet is cut
+	 * exactly where a page ends. A paragraph running on from one page to the
+	 * next is broken there as far as the printer is concerned, so a rule that
+	 * keeps two lines together moves one below the next page's head, and every
+	 * line after it, until a whole page has spilled onto a sheet with no number
+	 * (M5-4). Where the lines go is the editor's to say, as on screen.
+	 */
+	/* `rm-with-pagination` stays on the editor with pages off; the attribute
+	   is what says so, and a flowing column keeps the rules above. */
+	.rm-with-pagination:not([rm-pagination-disabled]) h1,
+	.rm-with-pagination:not([rm-pagination-disabled]) h2,
+	.rm-with-pagination:not([rm-pagination-disabled]) h3,
+	.rm-with-pagination:not([rm-pagination-disabled]) img,
+	.rm-with-pagination:not([rm-pagination-disabled]) table {
+		break-after: auto;
+		break-inside: auto;
+	}
+
+	.rm-with-pagination:not([rm-pagination-disabled]) p,
+	.rm-with-pagination:not([rm-pagination-disabled]) li {
+		orphans: 1;
+		widows: 1;
 	}
 
 	/* Links keep their text; a printed URL after every citation would be noise. */

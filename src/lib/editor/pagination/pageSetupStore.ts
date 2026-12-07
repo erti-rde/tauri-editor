@@ -9,6 +9,7 @@ import {
 	toPageRule,
 	type PageSetup
 } from './paper';
+import { setRuntimeStyles } from './runtimeStyles';
 import { log } from '$lib/log';
 
 /**
@@ -24,21 +25,13 @@ const STYLE_ID = 'erti-page-rule';
 /**
  * Put the `@page` rule in the document.
  *
- * It has to be a live <style> element rather than a line in the stylesheet,
- * because `@page` accepts no custom properties — `size: var(--paper)` is not
- * valid CSS, which is the reason paper size could not be a setting until now.
+ * Written at runtime rather than as a line in the stylesheet, because `@page`
+ * accepts no custom properties — `size: var(--paper)` is not valid CSS, which
+ * is the reason paper size could not be a setting until now. As a constructed
+ * sheet, since the CSP refuses a `<style>` element (runtimeStyles.ts).
  */
 function applyPageRule(setup: PageSetup) {
-	if (typeof document === 'undefined') return;
-
-	let style = document.getElementById(STYLE_ID);
-	if (!style) {
-		style = document.createElement('style');
-		style.id = STYLE_ID;
-		document.head.appendChild(style);
-	}
-
-	style.textContent = toPageRule(setup);
+	setRuntimeStyles(STYLE_ID, toPageRule(setup));
 }
 
 function createPageSetupStore() {
