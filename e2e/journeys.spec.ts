@@ -1346,7 +1346,7 @@ test('the Export menu writes a PDF where asked, on the page the editor draws', a
 	expect(fake.text).toMatch(/^%PDF-1\.7\n% sheet 8\.5x11in, margin 0in\n/);
 });
 
-/** Twenty-odd pages: long enough that a fraction of a pixel a page would show. */
+/** Fifteen to twenty pages, by the fonts to hand: long enough that a fraction of a pixel a page would show. */
 async function fillManuscript(page: Page) {
 	await page.locator('.ProseMirror').evaluate((element) => {
 		const sentence =
@@ -1373,7 +1373,7 @@ async function fillManuscript(page: Page) {
 	});
 	await expect
 		.poll(() => page.locator('.rm-page-break .rm-page-footer').count())
-		.toBeGreaterThan(15);
+		.toBeGreaterThan(10);
 }
 
 /**

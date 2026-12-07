@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { $, browser } from '@wdio/globals';
+import { browser } from '@wdio/globals';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 import { expect, openProject } from './app.mjs';
@@ -21,12 +21,12 @@ const TITLE = 'Coastal Erosion and Sediment Supply';
 const SENTENCE =
 	'The rate of retreat depends on sediment supply as much as on storm frequency, and the record is long.';
 
-/** About six Letter pages: enough that drift between sheets would show. */
+/** Ten-odd Letter pages: enough that drift between sheets would show. */
 function manuscript() {
 	const content = [
 		{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: TITLE }] }
 	];
-	for (let section = 1; section <= 6; section++) {
+	for (let section = 1; section <= 12; section++) {
 		content.push({
 			type: 'heading',
 			attrs: { level: 2 },
@@ -68,12 +68,30 @@ describe('a PDF of the manuscript', () => {
 			JSON.stringify(manuscript())
 		);
 		await openProject();
-		await $('div*=Long.erti.json').click();
-		await $('.ProseMirror').waitForDisplayed();
+		// The row itself: a click on the text inside it doesn't always open it.
+		await browser.waitUntil(() =>
+			browser.execute(() => {
+				const row = [...document.querySelectorAll('[role="treeitem"]')].find((item) =>
+					item.textContent?.includes('Long.erti.json')
+				);
+				row?.click();
+				return Boolean(row);
+			})
+		);
+		await browser.waitUntil(
+			() =>
+				browser.execute(
+					(title) => document.querySelector('.ProseMirror')?.textContent?.includes(title) ?? false,
+					TITLE
+				),
+			{ timeout: 15_000, timeoutMsg: 'the long manuscript never opened' }
+		);
 		await browser.waitUntil(
 			async () =>
-				(await browser.execute(() => document.querySelectorAll('.rm-page-footer').length)) > 3,
-			{ timeout: 15_000, timeoutMsg: 'the manuscript never ran to several pages' }
+				(await browser.execute(
+					() => document.querySelectorAll('.rm-page-break .rm-page-footer').length
+				)) > 3,
+			{ timeout: 30_000, timeoutMsg: 'the manuscript never ran to several pages' }
 		);
 	});
 
@@ -110,15 +128,15 @@ describe('a PDF of the manuscript', () => {
 			expect(Math.round(page.height)).toBe(792);
 		}
 
-		// Each sheet's number is its own, and sits in the bottom inch: a sheet
-		// of the wrong size would carry it up the page, or onto the next one.
-		pages.forEach((page, index) => {
-			const label = `Page ${index + 1} of ${total}`;
-			const footer = page.lines.find((line) => line.str.includes(label));
-			expect({ page: index + 1, found: Boolean(footer) }).toEqual({ page: index + 1, found: true });
-			// In the foot of the sheet, below the text.
-			expect(footer.y).toBeLessThan(108);
-		});
+		// Each sheet has its footer at its foot: a sheet of the wrong size would
+		// carry it up the page, or onto the next one. WebKit draws the numbers,
+		// which are CSS counters, as shapes rather than text, so it's the word
+		// "Page" that is found; one sheet a page box says the numbers are right.
+		const feet = pages.map(
+			(page) => page.lines.find((line) => line.str.trim().startsWith('Page'))?.y
+		);
+		expect(feet.map((y) => y !== undefined && y < 108)).toEqual(pages.map(() => true));
+		for (const y of feet) expect(Math.abs(y - feet[0])).toBeLessThan(1);
 
 		// The manuscript, and nothing of the app around it.
 		expect(pages[0].text).toContain(TITLE);
