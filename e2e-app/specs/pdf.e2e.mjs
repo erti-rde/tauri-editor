@@ -68,15 +68,23 @@ describe('a PDF of the manuscript', () => {
 			JSON.stringify(manuscript())
 		);
 		await openProject();
-		// The row itself: a click on the text inside it doesn't always open it.
-		await browser.waitUntil(() =>
-			browser.execute(() => {
-				const row = [...document.querySelectorAll('[role="treeitem"]')].find((item) =>
-					item.textContent?.includes('Long.erti.json')
-				);
-				row?.click();
-				return Boolean(row);
-			})
+		// A row opens a manuscript only once the project's list of documents has
+		// it (TreeItem.svelte), and that list catches up with a file written
+		// before launch a moment after the tree does: a click before then opens
+		// nothing. The document bar shows the same list, so it's waited for.
+		await browser.waitUntil(
+			() =>
+				browser.execute(() =>
+					Boolean(
+						document.querySelector('[aria-label="Documents"] [role="tab"][aria-label="Long"]')
+					)
+				),
+			{ timeout: 15_000, timeoutMsg: 'the project never listed the long manuscript' }
+		);
+		await browser.execute(() =>
+			[...document.querySelectorAll('[role="treeitem"]')]
+				.find((row) => row.textContent?.includes('Long.erti.json'))
+				?.click()
 		);
 		await browser.waitUntil(
 			() =>
