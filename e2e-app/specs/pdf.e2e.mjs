@@ -21,12 +21,16 @@ const TITLE = 'Coastal Erosion and Sediment Supply';
 const SENTENCE =
 	'The rate of retreat depends on sediment supply as much as on storm frequency, and the record is long.';
 
-/** Ten-odd Letter pages: enough that drift between sheets would show. */
+/**
+ * About six Letter pages: enough that drift between sheets would show, and
+ * few enough to paginate in time in the network capture, which runs the app
+ * under strace.
+ */
 function manuscript() {
 	const content = [
 		{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: TITLE }] }
 	];
-	for (let section = 1; section <= 12; section++) {
+	for (let section = 1; section <= 6; section++) {
 		content.push({
 			type: 'heading',
 			attrs: { level: 2 },
