@@ -1425,6 +1425,17 @@ async function printed(page: Page) {
 	return { onScreen, sheets };
 }
 
+/** How many lines of a paragraph print must keep together at a sheet's foot. */
+async function orphansInPrint(page: Page) {
+	await page.emulateMedia({ media: 'print' });
+	const orphans = await page
+		.locator('.ProseMirror p')
+		.first()
+		.evaluate((paragraph) => getComputedStyle(paragraph).orphans);
+	await page.emulateMedia({ media: 'screen' });
+	return orphans;
+}
+
 test('a PDF has a sheet for every page, each number at the foot of its own', async ({ page }) => {
 	await launch(page);
 	await openProject(page);
@@ -1444,6 +1455,8 @@ test('a PDF has a sheet for every page, each number at the foot of its own', asy
 			await page.getByRole('radio', { name: /^A4/ }).click();
 		}
 		const { onScreen, sheets } = await printed(page);
+		// The paginator has placed every line; the printer moves none.
+		expect(await orphansInPrint(page)).toBe('1');
 
 		expect(sheets.length, paper).toBe(onScreen);
 		// In the foot of the sheet, below the text, wherever the footer's
@@ -1465,6 +1478,8 @@ test('a PDF has a sheet for every page, each number at the foot of its own', asy
 	// Pages off while writing: the PDF is still on sheets, each with the
 	// margin once, from the sheet (Normal, an inch, 72pt).
 	await page.getByRole('switch', { name: 'Show page breaks while writing' }).click();
+	// A flowing column is the printer's to break, two lines at least.
+	expect(await orphansInPrint(page)).toBe('2');
 	const { sheets } = await printed(page);
 	expect(sheets.length).toBeGreaterThan(1);
 	for (const [index, sheet] of sheets.entries()) {

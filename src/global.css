@@ -678,17 +678,19 @@ body {
 	 * line after it, until a whole page has spilled onto a sheet with no number
 	 * (M5-4). Where the lines go is the editor's to say, as on screen.
 	 */
-	.rm-with-pagination h1,
-	.rm-with-pagination h2,
-	.rm-with-pagination h3,
-	.rm-with-pagination img,
-	.rm-with-pagination table {
+	/* `rm-with-pagination` stays on the editor with pages off; the attribute
+	   is what says so, and a flowing column keeps the rules above. */
+	.rm-with-pagination:not([rm-pagination-disabled]) h1,
+	.rm-with-pagination:not([rm-pagination-disabled]) h2,
+	.rm-with-pagination:not([rm-pagination-disabled]) h3,
+	.rm-with-pagination:not([rm-pagination-disabled]) img,
+	.rm-with-pagination:not([rm-pagination-disabled]) table {
 		break-after: auto;
 		break-inside: auto;
 	}
 
-	.rm-with-pagination p,
-	.rm-with-pagination li {
+	.rm-with-pagination:not([rm-pagination-disabled]) p,
+	.rm-with-pagination:not([rm-pagination-disabled]) li {
 		orphans: 1;
 		widows: 1;
 	}
